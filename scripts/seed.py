@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import backlog as B
 
 GH = os.environ.get("GH", "gh")
-STATE_FILE = os.path.join(os.path.dirname(__file__), "state.json")
+STATE_FILE = os.environ.get("STATE") or os.path.join(os.path.dirname(__file__), "state.json")
 T0 = time.time()
 BUDGET = float(os.environ.get("BUDGET", "150"))
 state = json.load(open(STATE_FILE)) if os.path.exists(STATE_FILE) else {}
@@ -30,7 +30,7 @@ def gql(query, variables=None):
         raise SystemExit(f"GraphQL failed: {r.stdout[:1500]} {r.stderr[:500]}")
     return d["data"]
 
-R = f"repos/{B.ORG}/{B.REPO}"
+R = f"repos/{getattr(B, 'REPO_OWNER', B.ORG)}/{B.REPO}"
 TYPE_LABEL = {"Epic": "epic", "Story": "story", "Task": "task", "Spike": "spike", "Bug": "bug", "Risk": "risk"}
 NATIVE_TYPE = {"Epic": "Feature", "Story": "Task", "Task": "Task", "Spike": "Task", "Bug": "Bug", "Risk": "Task"}
 EPIC = {e[0]: e for e in B.EPICS}
@@ -101,7 +101,8 @@ def all_items():
     for t, title, ek, pri, est, sp, st, team, summ in B.ITEMS:
         e = EPIC[ek]
         rows.append(dict(key=title, type=t, title=title, epic=ek, ws=e[2], phase=e[3], pri=pri, est=est, sprint=sp, status=st, team=team,
-                         start=B.SPRINTS[sp - 1][1] if sp else None, target=B.SPRINT_END[sp] if sp else None, ms=e[8], summary=summ))
+                         start=B.SPRINTS[sp - 1][1] if sp else B.UNSCHEDULED_DATES.get(title, (None, None))[0],
+                         target=B.SPRINT_END[sp] if sp else B.UNSCHEDULED_DATES.get(title, (None, None))[1], ms=e[8], summary=summ))
     return rows
 
 def body(r):
@@ -177,4 +178,78 @@ def step_links():
         deps.append(tag); save()
     print(f"sub-issue links: {len(done)}, dependencies: {len(deps)}")
 
-{"repo": step_repo, "project": step_project, "issues": step_issues, "items": step_items, "links": step_links}[sys.argv[1]]()
+
+# ---- Backdated rebuild: the issue import API accepts created_at / closed_at, which Insights uses for history ----
+from datetime import date, timedelta
+def _wk(d):
+    while d.weekday() >= 5: d -= timedelta(days=1)
+    return d
+RISK_CREATED = ["2026-11-24", "2026-12-08", "2026-11-05", "2026-12-02", "2026-11-10"]
+def timeline(r, idx):
+    """Returns (created, closed-or-None) as dates for a sample item."""
+    cap = date(2026, 12, 18); closed = None
+    if r["type"] == "Epic":
+        created = date(2026, 11, 2) + timedelta(days=idx % 3)
+        closed = {"E1": date(2026, 12, 4), "E2": date(2026, 12, 18)}.get(r["key"])
+    elif r["type"] == "Risk":
+        created = date.fromisoformat(RISK_CREATED[idx % 5]); closed = date(2026, 12, 4) if r["status"] == "Done" else None
+    else:
+        sp = r["sprint"]
+        if r["type"] == "Bug":
+            created = date.fromisoformat(B.SPRINTS[sp - 1][1]) + timedelta(days=2 + idx % 3) if sp else cap
+        else:
+            q = sp or 10
+            base = date(2026, 11, 3) if q <= 2 else date(2026, 11, 16) if q <= 4 else date(2026, 12, 1) if q <= 6 else date(2026, 12, 8)
+            created = base + timedelta(days=(idx * 2) % 9)
+        created = min(_wk(created), cap)
+        if r["status"] == "Done":
+            start = date.fromisoformat(B.SPRINTS[sp - 1][1])
+            closed = date(2026, 12, 21) if sp == 4 else _wk(start + timedelta(days=3 + (idx * 3) % 10))
+            if closed <= created: closed = _wk(created + timedelta(days=3))
+    return created, closed
+
+def step_import():
+    iss = state.setdefault("issues", {}); me = state["me"]; ms = state["milestones"]; H = "Accept: application/vnd.github.golden-comet-preview+json"
+    rid = rest("GET", R)["id"]
+    def imp(method, path, body=None):
+        cmd = [GH, "api", "-X", method, path, "-H", H] + (["--input", "-"] if body is not None else [])
+        r = subprocess.run(cmd, input=json.dumps(body) if body is not None else None, capture_output=True, text=True)
+        if r.returncode != 0: raise SystemExit(f"import {path}: {r.stdout} {r.stderr}")
+        return json.loads(r.stdout)
+    for idx, r in enumerate(all_items()):
+        if out_of_time(): break
+        if r["key"] in iss: continue
+        created, closed = timeline(r, idx)
+        labels = [TYPE_LABEL[r["type"]]]
+        if r["status"] == "Blocked": labels.append("blocked")
+        if r["ws"] == "SEO & Redirects": labels.append("seo")
+        if "ccessib" in r["title"]: labels.append("accessibility")
+        if r["team"] == "Content": labels.append("content")
+        if r["status"] == "Backlog" and r["sprint"] is None and r["type"] != "Epic": labels.append("needs-refinement")
+        c = f"{created}T{15 + idx % 5}:{idx % 60:02d}:00Z"
+        issue = {"title": r["title"], "body": body(r), "created_at": c, "updated_at": c, "closed": bool(closed), "labels": labels, "milestone": ms[B.MILESTONES[r["ms"]][0]]}
+        if closed: issue["closed_at"] = issue["updated_at"] = f"{closed}T{20 + idx % 3}:{(idx * 7) % 60:02d}:00Z"
+        if r["team"] == "PM" or r["title"] in ("Build base theme and global header and footer", "Header navigation overlaps logo below 768px"): issue["assignee"] = me
+        job = imp("POST", f"repositories/{rid}/import/issues", {"issue": issue, "comments": []})
+        for _ in range(20):
+            time.sleep(1.5); st = imp("GET", f"repositories/{rid}/import/issues/{job['id']}")
+            if st["status"] != "pending": break
+        if st["status"] != "imported": raise SystemExit(f"import failed for {r['key']}: {st}")
+        num = int(st["issue_url"].rsplit("/", 1)[1])
+        i = rest("PATCH", f"{R}/issues/{num}", {"type": NATIVE_TYPE[r["type"]]}, ok_fail=True)
+        if "_error" in i: i = rest("GET", f"{R}/issues/{num}")
+        iss[r["key"]] = {"number": num, "id": i["id"], "node_id": i["node_id"]}; save()
+    print(f"imported: {len(iss)}/{len(all_items())}")
+
+def step_retire():
+    """Removes the superseded items from the project (issues themselves are left in the repo)."""
+    old = json.load(open(os.environ["OLD_STATE"])); gone = state.setdefault("retired", [])
+    ids = [v["id"] for v in old.get("items", {}).values()] + os.environ.get("EXTRA_ITEMS", "").split()
+    for iid in ids:
+        if out_of_time(): break
+        if not iid or iid in gone: continue
+        gql("mutation($p:ID!,$i:ID!){deleteProjectV2Item(input:{projectId:$p,itemId:$i}){deletedItemId}}", {"p": state["project_id"], "i": iid})
+        gone.append(iid); save()
+    print(f"removed from project: {len(gone)}/{len(ids)}")
+
+{"import": step_import, "retire": step_retire, "repo": step_repo, "project": step_project, "issues": step_issues, "items": step_items, "links": step_links}[sys.argv[1]]()

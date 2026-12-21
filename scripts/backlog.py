@@ -1,6 +1,7 @@
 """Sample backlog for the Website Migration demo. Edit and re-run seed.py to rebuild."""
 ORG = "TCoops-Create"
 REPO = "website-migration-demo"
+REPO_OWNER = "xtcoops-yyc"  # repo owner; the project stays under ORG
 PROJECT_TITLE = "Website Migration (Demo)"
 
 SPRINTS = [  # title, start date (2-week sprints)
@@ -167,4 +168,15 @@ AC = {  # acceptance criteria by workstream
  "QA & Accessibility": ["Test evidence attached", "All critical and high defects resolved or accepted", "Sign-off recorded"],
  "Cutover & Hypercare": ["Owner and timing confirmed for every step", "Rollback path tested", "Communications sent to stakeholders"],
  "Governance & Training": ["Reviewed by communications and content leads", "Published where authors can find it", "Feedback loop in place"],
+}
+
+# Start/target dates for items that are not in a sprint, so they still plot on the roadmap
+UNSCHEDULED_DATES = {
+    "Decommission the legacy site": ("2027-03-29", "2027-04-16"),
+    "Search index includes retired pages": ("2027-02-01", "2027-02-14"),
+    "Content owners unavailable during the freeze window": ("2027-02-01", "2027-02-28"),
+    "SEO traffic loss after launch from missed redirects": ("2027-01-18", "2027-03-28"),
+    "Legacy CMS export quality is unknown": ("2026-11-09", "2026-12-04"),
+    "Security review may delay SSO integration": ("2026-12-21", "2027-01-31"),
+    "Scope creep from new feature requests during migration": ("2026-12-07", "2027-02-14"),
 }
