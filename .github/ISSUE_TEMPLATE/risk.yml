@@ -1,0 +1,16 @@
+name: Risk
+description: Something that could threaten scope, schedule or quality
+title: ""
+labels: ["risk"]
+type: Task
+body:
+  - type: textarea
+    id: risk
+    attributes: {label: Risk, description: "There is a risk that <event> because <cause>, leading to <impact>"}
+    validations: {required: true}
+  - type: dropdown
+    id: level
+    attributes: {label: Risk level, options: [High, Medium, Low]}
+  - type: textarea
+    id: mitigation
+    attributes: {label: Mitigation plan}

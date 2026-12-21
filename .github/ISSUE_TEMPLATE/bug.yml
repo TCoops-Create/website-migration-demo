@@ -1,0 +1,22 @@
+name: Bug
+description: Something is not working as designed
+title: ""
+labels: ["bug"]
+type: Bug
+body:
+  - type: textarea
+    id: what
+    attributes: {label: What is happening}
+    validations: {required: true}
+  - type: textarea
+    id: expected
+    attributes: {label: Expected behaviour}
+  - type: textarea
+    id: steps
+    attributes: {label: Steps to reproduce, value: "1. \n2. \n3. "}
+  - type: dropdown
+    id: env
+    attributes: {label: Environment, options: [Dev, Test, Production]}
+  - type: dropdown
+    id: severity
+    attributes: {label: Severity, options: [P0 Critical, P1 High, P2 Medium, P3 Low]}
